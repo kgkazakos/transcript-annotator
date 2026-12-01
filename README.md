@@ -1,15 +1,15 @@
 # transcript-annotator
 
-Slow annotation: every code on a transcript arrives with its reasoning, checked against your codebook.
+Slow annotation: every code on a transcript arrives with a written rationale, checked against your codebook.
 
-CPR Phase II, Frame A (Test-Time Deliberation), tool 4. It reads an interview transcript and a codebook you wrote, and surfaces proposed codes with the reasoning behind each one: the exact span, the criteria it meets, the exclusions it weighed, a counter-reading and the codes it rejected. You review the reasoning, not just the codes. It never accepts, rejects or ranks an annotation, and it never says whether anything a participant said is true. The human is the epistemic ground.
+CPR Phase II, Frame A (Test-Time Deliberation), tool 4. It reads an interview transcript and a codebook you wrote, and surfaces proposed codes, each with a written rationale: the exact span, the criteria it meets, the exclusions it weighed, a counter-reading and the codes it rejected. You review the rationale, not just the codes. It never accepts, rejects or ranks an annotation, and it never says whether anything a participant said is true. The human is the epistemic ground.
 
 ## What it does
 
 transcript-annotator reads a research question, a codebook (codes with definitions and include and exclude criteria), a transcript (segments with speaker and role) and any annotations you have already made, and produces:
 
-1. Slow annotations from a reasoning model. For each participant segment the model applies the codes that fit, and for each one quotes the span verbatim, cites the include criteria it meets, works through the code's exclude criteria, gives its reasoning, the strongest counter-reading and the alternative codes it rejected. Segments it leaves uncoded come with a reason. These lead the output.
-2. A verifier that checks every annotation, yours and the model's, with the same rules: does the span appear in the segment, does the code exist, are the cited criteria that code's own, were its exclusions considered, is the reasoning more than a label, is there a counter-reading, is it coding an interviewer turn.
+1. Slow annotations from a reasoning model. For each participant segment the model applies the codes that fit, and for each one quotes the span verbatim, cites the include criteria it meets, works through the code's exclude criteria, gives its rationale, the strongest counter-reading and the alternative codes it rejected. Segments it leaves uncoded come with a reason. These lead the output.
+2. A verifier that checks every annotation, yours and the model's, with the same rules: does the span appear in the segment, does the code exist, are the cited criteria that code's own, were its exclusions considered, is the rationale more than a label, is there a counter-reading, is it coding an interviewer turn.
 3. Readiness checks on the transcript (missing and duplicate ids, empty or unattributed segments, an interviewer who does most of the talking, segments too long to code finely, synthetic share) and on the codebook (missing definitions, no include or no exclude criteria, duplicate ids, definitions that overlap).
 4. Coverage per source: how often each code is applied, which participant segments no one has coded, codes never used, codes that rest on one participant.
 5. An agreement table when both you and the model have coded: per segment, the codes you both applied, the model only, and you only. Descriptive. Neither side is treated as correct.
@@ -17,11 +17,11 @@ transcript-annotator reads a research question, a codebook (codes with definitio
 
 Items 2 to 6 run with no model. With `--no-llm` the tool checks the transcript and codebook, verifies your own annotations and gives you a deliberation prompt for every participant segment no one has coded.
 
-Read the counter-readings first. A code whose counter-reading is as strong as its reasoning is where your codebook boundary needs work, or where the segment deserves a second look.
+Read the counter-readings first. A code whose counter-reading is as strong as its rationale is where your codebook boundary needs work, or where the segment deserves a second look.
 
-## Reasoning per code
+## Rationale per code
 
-Slow annotation borrows from codebook thematic analysis and analytic memoing: the reasons are written next to the code, in a fixed shape, so they can be checked and argued with.
+Slow annotation borrows from codebook thematic analysis and analytic memoing: the reasons are written next to the code, in a fixed shape, so they can be checked and argued with. On a model annotation the rationale is the model's written justification, produced as part of the annotation. It is not a transcript of the model's internal reasoning, and it is not evidence.
 
 - **Your codebook, always.** The tool ships no codes. The model may only apply codes in your codebook; a code it invents is kept, flagged `ANN_UNKNOWN_CODE` and never added. New codes are your call.
 - **Quoted, not paraphrased.** Every span must appear in its segment (case, whitespace and curly quotes are normalised). A span that does not is `unanchored`, and so is an annotation on a segment or code that does not exist.
@@ -34,13 +34,13 @@ Slow annotation borrows from codebook thematic analysis and analytic memoing: th
 
 LLM (reasoning / test-time deliberation).
 
-Coding against a codebook is interpretive work: deciding whether a span meets a criterion, whether an exclusion rules it out, and what the strongest other reading would be. A reasoning model spending deliberate test-time compute on each segment can write that work down per code, and the written reasoning is what the researcher reviews. The deterministic layer keeps it honest: it checks every span, criterion and exclusion against the transcript and the codebook, and drops any confidence the model claims. The researcher reviews the reasoning, not just the codes.
+Coding against a codebook is interpretive work: deciding whether a span meets a criterion, whether an exclusion rules it out, and what the strongest other reading would be. A reasoning model spending deliberate test-time compute on each segment can write a rationale per code, and that written rationale is what the researcher reviews. The deterministic layer keeps it honest: it checks every span, criterion and exclusion against the transcript and the codebook, and drops any confidence the model claims. The researcher reviews the rationale, not just the codes.
 
 Run `tan paradigm` to print this at the tool level.
 
 ## No synthetic data, no Provenance Hash
 
-transcript-annotator produces no synthetic data. It reads a transcript and emits annotations, findings and counts. There is no `_cpr_synthetic` block in its export, by design: model annotations are analytic labels and reasoning about your data, marked with source `model` and the model id, and are not data about people.
+transcript-annotator produces no synthetic data. It reads a transcript and emits annotations, findings and counts. There is no `_cpr_synthetic` block in its export, by design: model annotations are analytic labels and written rationales about your data, marked with source `model` and the model id, and are not data about people.
 
 It does consume transcripts that may be synthetic. A `_cpr_synthetic` block on a segment, or on the whole transcript, is read recursively, using the same grounding factors as `provenance-inspector`. Above 30% of the transcript, `SYNTHETIC_SHARE` fires: codes on generated text describe the generator, not people.
 
@@ -51,11 +51,11 @@ python -m pip install --upgrade pip setuptools wheel
 pip install -e ".[dev,ui]" --no-build-isolation
 ```
 
-The reasoning layer uses `litellm`, a core dependency, so any provider works. If the model is unavailable, a call fails or a reply cannot be parsed, the tool shows a "model unavailable" note and the report is exactly the `--no-llm` report.
+The model layer uses `litellm`, a core dependency, so any provider works. If the model is unavailable, a call fails or a reply cannot be parsed, the tool shows a "model unavailable" note and the report is exactly the `--no-llm` report.
 
 ### Choosing a model
 
-The model is picked in this order: the `--model` flag (or the Streamlit model picker), then the `CPR_LLM_MODEL` environment variable, then the default `anthropic/claude-opus-5-5`. Reasoning is the product here, so the default is a strong reasoning model; `anthropic/claude-sonnet-5-5` is cheaper and faster. Each provider needs its own key:
+The model is picked in this order: the `--model` flag (or the Streamlit model picker), then the `CPR_LLM_MODEL` environment variable, then the default `anthropic/claude-opus-5-5`. The written rationale per code is the product here, so the default is a strong reasoning model; `anthropic/claude-sonnet-5-5` is cheaper and faster. Each provider needs its own key:
 
 ```bash
 export ANTHROPIC_API_KEY=...   # tan run study.json --model anthropic/claude-opus-5-5
@@ -97,7 +97,7 @@ Thresholds, on `run`, `export` and `check`:
 streamlit run transcript_annotator/app.py
 ```
 
-Frame A visual language: deep violet accent `#4f3d8f`, DM Sans and DM Mono, near-black sidebar, warm-beige controls, cream main, card rows with severity chips. The sidebar holds a model picker with Anthropic, OpenAI, Google and local Ollama presets, plus a free-text field for any litellm id; the controls column holds the input and the four thresholds. The transcript renders segment by segment with coded spans highlighted, each followed by its reasoning cards (source, anchoring and finding chips, model output labelled as additive with the model id) and an accept, revise or reject control with a note. Your review is checked as you go and downloads as `reviews.json` or a full run export. Readiness, codebook, coverage and agreement sit in tabs below.
+Frame A visual language: deep violet accent `#4f3d8f`, DM Sans and DM Mono, near-black sidebar, warm-beige controls, cream main, card rows with severity chips. The sidebar holds a model picker with Anthropic, OpenAI, Google and local Ollama presets, plus a free-text field for any litellm id; the controls column holds the input and the four thresholds. The transcript renders segment by segment with coded spans highlighted, each followed by its annotation cards (source, anchoring and finding chips, model output labelled as additive with the model id) and an accept, revise or reject control with a note. Your review is checked as you go and downloads as `reviews.json` or a full run export. Readiness, codebook, coverage and agreement sit in tabs below.
 
 ## The verifier
 
@@ -131,7 +131,7 @@ The engine is a set of structural checks over ids, spans, criteria and word coun
 | `CRITERION_WRONG_CODE` | verifier | A cited criterion is not an include criterion of this code | high |
 | `EXCLUSIONS_NOT_CONSIDERED` | verifier | The code has exclude criteria and none was considered | medium |
 | `EXCLUSION_WRONG_CODE` | verifier | A considered exclusion belongs to another code | low |
-| `REASONING_THIN` | verifier | Reasoning is shorter than `--thin-reasoning` words | medium |
+| `REASONING_THIN` | verifier | The rationale (`reasoning`) is shorter than `--thin-reasoning` words | medium |
 | `NO_COUNTER_READING` | verifier | No counter-reading is given | medium |
 | `ALTERNATIVE_UNKNOWN` | verifier | A rejected alternative is not in the codebook | low |
 | `DUPLICATE_APPLICATION` | verifier | The same source applies the same code to the same span twice | low |
