@@ -94,7 +94,7 @@ with st.sidebar:
     model = MODEL_PRESETS[preset] or custom.strip() or None
     batch_size = st.number_input("Segments per call", 1, 200, 20, disabled=not use_ai)
     st.caption(f"Using `{resolve_model(model)}`. Precedence: picker, then CPR_LLM_MODEL, then {DEFAULT_MODEL}.")
-    st.caption("The model proposes codes with their reasons. You review the reasoning and decide.")
+    st.caption("The model proposes codes with their reasons. You review the rationale and decide.")
 
 controls, main = st.columns([1, 2.6])
 with controls:
@@ -108,7 +108,7 @@ with controls:
     interviewer = st.slider("Interviewer share of words above", 0.0, 1.0, _D.interviewer_share, 0.05)
     long_words = st.number_input("Long segment above (words)", 20, 2000, _D.long_segment_words)
     overlap = st.slider("Definition overlap above", 0.0, 1.0, _D.definition_overlap, 0.05)
-    thin = st.number_input("Thin reasoning under (words)", 0, 200, _D.thin_reasoning_words)
+    thin = st.number_input("Thin rationale under (words)", 0, 200, _D.thin_reasoning_words)
     thresholds = Thresholds(interviewer, int(long_words), overlap, int(thin))
 
 
@@ -164,7 +164,7 @@ with main:
     with st.spinner(f"Annotating slowly with {resolve_model(model)}..." if use_ai else "Checking..."):
         report = annotated(raw, thresholds, model, int(batch_size), use_ai)
 
-    st.markdown("<h3 class='accent'>Annotations, with their reasoning</h3>", unsafe_allow_html=True)
+    st.markdown("<h3 class='accent'>Annotations, with their rationale</h3>", unsafe_allow_html=True)
     if report.model_note and report.model_note.startswith(MODEL_UNAVAILABLE):
         st.warning(f"{report.model_note[0].upper()}{report.model_note[1:]} Check the model id and its provider key. "
                    "The checks and your own annotations below are unchanged.")
@@ -219,7 +219,7 @@ with main:
                 f"<div class='field'><span class='muted'>Criteria met</span> "
                 f"<span class='mono'>{esc(', '.join(a.criteria_met)) or 'none cited'}</span></div>"
                 f"<div class='field'><span class='muted'>Exclusions considered</span> {excl}</div>"
-                f"<div class='field'><span class='muted'>Reasoning</span> {esc(a.reasoning) or '(none)'}</div>"
+                f"<div class='field'><span class='muted'>Rationale</span> {esc(a.reasoning) or '(none)'}</div>"
                 f"<div class='field'><span class='muted'>Counter-reading</span> {esc(a.counter_reading) or '(none)'}</div>"
                 + (f"<div class='field'><span class='muted'>Alternatives rejected</span> "
                    f"<span class='mono'>{esc(', '.join(a.alternatives))}</span></div>" if a.alternatives else "")

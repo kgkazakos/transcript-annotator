@@ -143,7 +143,7 @@ def render_annotation(v: VerifiedAnnotation, code_names: dict[str, str]) -> list
     out += _wrap("criteria met: ", ", ".join(a.criteria_met) or "none cited")
     out += _wrap("exclusions considered: ",
                  "; ".join(f"{x.id}: {x.reason}" if x.reason else x.id for x in a.exclusions_considered) or "none")
-    out += _wrap("reasoning: ", a.reasoning or "(none)")
+    out += _wrap("rationale: ", a.reasoning or "(none)")
     out += _wrap("counter-reading: ", a.counter_reading or "(none)")
     if a.alternatives:
         out += _wrap("alternatives rejected: ", ", ".join(a.alternatives))

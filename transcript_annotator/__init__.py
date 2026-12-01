@@ -2,7 +2,7 @@
 
 Slow annotation of interview transcripts against a researcher-authored codebook. The
 deterministic core (--no-llm) checks the transcript, the codebook and any annotations; the
-model layer proposes annotations with the reasoning shown per code, which the core verifies.
+model layer proposes annotations each with a written rationale, which the core verifies.
 """
 
 from __future__ import annotations

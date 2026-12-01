@@ -1,8 +1,8 @@
-"""Model layer for transcript-annotator: slow annotation with the reasoning shown per code.
+"""Model layer for transcript-annotator: slow annotation with a written rationale per code.
 
 One model reads the researcher's codebook and the transcript in consecutive batches and
 proposes annotations, each with its span, the criteria it meets, the exclusions it considered,
-its reasoning, a counter-reading and the alternatives it rejected. The engine verifies every
+its rationale, a counter-reading and the alternatives it rejected. The engine verifies every
 one. Any confidence or score the model returns is discarded. On any failure or unparseable
 reply, the caller falls back to the --no-llm report with a visible note.
 """

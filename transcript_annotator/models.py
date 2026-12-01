@@ -13,10 +13,10 @@ AI_PARADIGM_RATIONALE = (
     "Coding against a codebook is interpretive work: deciding whether a span meets a "
     "criterion, whether an exclusion rules it out, and what the strongest other reading "
     "would be. A reasoning model spending deliberate test-time compute on each segment can "
-    "write that work down per code, and the written reasoning is what the researcher "
+    "write a rationale per code, and that written rationale is what the researcher "
     "reviews. The deterministic layer keeps it honest: it checks every span, criterion and "
     "exclusion against the transcript and the codebook, and drops any confidence the model "
-    "claims. The researcher reviews the reasoning, not just the codes."
+    "claims. The researcher reviews the rationale, not just the codes."
 )
 
 SEVERITIES = ("high", "medium", "low")

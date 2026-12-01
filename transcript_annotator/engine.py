@@ -331,7 +331,7 @@ def verify_annotation(
     n = len(_words(a.reasoning))
     if n < th.thin_reasoning_words:
         out.append(Finding("REASONING_THIN", "medium",
-                           f"Reasoning has {n} words (under {th.thin_reasoning_words}); the code arrives without its reasons.", loc))
+                           f"Rationale has {n} words (under {th.thin_reasoning_words}); the code arrives without its reasons.", loc))
     if not a.counter_reading:
         out.append(Finding("NO_COUNTER_READING", "medium", "No counter-reading: why might this not be the code?", loc))
     if duplicate:

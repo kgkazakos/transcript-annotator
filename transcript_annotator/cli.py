@@ -94,7 +94,7 @@ def _report(path, no_llm, model, annotations, reviews, batch_size, **kw):
 @click.group()
 @click.version_option(__version__, prog_name=TOOL_NAME)
 def main() -> None:
-    """Slow transcript annotation: codes with their reasoning, verified against the codebook."""
+    """Slow transcript annotation: codes with a written rationale, verified against the codebook."""
 
 
 @main.command()
