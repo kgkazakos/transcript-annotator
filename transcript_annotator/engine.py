@@ -499,9 +499,6 @@ def analyze(
     )
 
 
-MODEL_UNAVAILABLE = "model unavailable"
-
-
 def build_report(
     doc: dict[str, Any],
     no_llm: bool = False,
@@ -509,22 +506,30 @@ def build_report(
     batch_size: Optional[int] = None,
     reviews: Optional[list[Review]] = None,
     thresholds: Thresholds = Thresholds(),
+    effort: Optional[str] = None,
 ) -> Report:
     """The full run: model annotations (unless --no-llm), verified by the deterministic core.
 
-    On any model failure or unparseable reply, returns the --no-llm report plus a visible note.
+    On a model failure or unusable reply, returns the --no-llm report plus a note that names
+    the error. If only some batches fail, the others stand and the note names the failed ones.
     """
     if no_llm:
         return analyze(doc, reviews=reviews, thresholds=thresholds)
-    from .llm import DEFAULT_BATCH_SIZE, annotate, resolve_model
+    from .llm import DEFAULT_BATCH_SIZE, annotate, describe_failure, resolve_effort, resolve_model
 
+    effort = resolve_effort(effort)  # an invalid setting is the user's to fix: raise, do not degrade
     try:
-        result = annotate(doc, model=model, batch_size=batch_size or DEFAULT_BATCH_SIZE)
-    except Exception as exc:  # graceful degradation: the deterministic report stands
+        result = annotate(doc, model=model, batch_size=batch_size or DEFAULT_BATCH_SIZE, effort=effort)
+    except Exception as exc:  # the deterministic report stands; the error is named, not swallowed
         report = analyze(doc, reviews=reviews, thresholds=thresholds)
-        report.model_note = f"{MODEL_UNAVAILABLE} ({resolve_model(model)}: {type(exc).__name__}). Showing the --no-llm report."
+        report.model_note = describe_failure(exc, resolve_model(model)).rstrip(".") + ". Showing the --no-llm report."
         return report
     report = analyze(doc, model_annotations=result.annotations, reviews=reviews, thresholds=thresholds)
     report.enrichment = {"model": result.model, "batches": result.batches,
                          "annotations": len(result.annotations), "no_code": result.no_code}
+    report.effort = result.effort
+    report.usage = dict(result.usage)
+    if result.failures:
+        report.model_note = ("Some batches failed and their segments have no model annotations: "
+                             + "; ".join(result.failures))
     return report

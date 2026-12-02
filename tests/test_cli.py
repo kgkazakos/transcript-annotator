@@ -58,7 +58,7 @@ def test_run_with_researcher_annotations_and_reviews(files):
 
 def test_export_then_review_and_agreement(files, monkeypatch):
     reply = json.dumps({"annotations": [GOOD], "no_code": []})
-    monkeypatch.setattr(llm, "_call_model", lambda s, u, m: reply)
+    monkeypatch.setattr(llm, "_call_model", lambda s, u, m, *a: reply)
     run = files["dir"] / "run.json"
     invoke("export", files["study"], "--annotations", files["annotations"], "--model", "x/y", "-o", str(run))
     data = json.loads(run.read_text())
@@ -92,3 +92,29 @@ def test_threshold_options():
     assert "INTERVIEWER_HEAVY" in invoke("check", ex)
     assert "INTERVIEWER_HEAVY" not in invoke("check", ex, "--interviewer-share", "0.99")
     assert "SEG_LONG" not in invoke("run", ex, "--no-llm", "--long-segment", "1000")
+
+
+def test_cli_prints_model_note_to_stderr(files, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("provider said no")
+
+    monkeypatch.setattr(llm, "_call_model", boom)
+    r = CliRunner().invoke(main, ["run", files["study"], "--model", "x/y", "--format", "json"])
+    assert r.exit_code == 0, r.output
+    assert "Note: model call failed (x/y): RuntimeError: provider said no" in r.stderr
+    assert json.loads(r.stdout)["report"]["model_note"].startswith("model call failed (x/y)")
+
+
+def test_cli_effort_flag_reaches_the_call(files, monkeypatch):
+    seen = []
+    monkeypatch.setattr(llm, "_reasoning_kwargs", lambda model, effort: {"reasoning_effort": effort})
+    monkeypatch.setattr(llm, "_call_model", lambda s, u, m, effort=None, usage=None: seen.append(effort)
+                        or json.dumps({"annotations": [GOOD], "no_code": []}))
+    payload = json.loads(invoke("run", files["study"], "--model", "x/y", "--effort", "low", "--format", "json"))
+    assert seen == ["low"] and payload["effort"] == "low"
+
+
+def test_cli_rejects_bad_effort_env(files, monkeypatch):
+    monkeypatch.setenv("CPR_LLM_EFFORT", "extreme")
+    r = CliRunner().invoke(main, ["run", files["study"], "--model", "x/y"])
+    assert r.exit_code == 2 and "CPR_LLM_EFFORT" in r.output

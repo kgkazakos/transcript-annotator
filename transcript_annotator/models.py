@@ -142,6 +142,9 @@ class Report:
     # Model output is additive and kept apart from computed values. None under --no-llm.
     enrichment: Optional[dict[str, Any]] = None
     model_note: Optional[str] = None
+    # The reasoning effort actually sent (None when none was sent) and token totals across calls.
+    effort: Optional[str] = None
+    usage: Optional[dict[str, Any]] = None
 
     @property
     def findings(self) -> list[Finding]:

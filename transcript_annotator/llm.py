@@ -4,7 +4,7 @@ One model reads the researcher's codebook and the transcript in consecutive batc
 proposes annotations, each with its span, the criteria it meets, the exclusions it considered,
 its rationale, a counter-reading and the alternatives it rejected. The engine verifies every
 one. Any confidence or score the model returns is discarded. On any failure or unparseable
-reply, the caller falls back to the --no-llm report with a visible note.
+reply, the caller falls back to the --no-llm report with a note that names the error.
 """
 
 from __future__ import annotations
@@ -22,6 +22,12 @@ from .models import Annotation
 
 DEFAULT_MODEL = "anthropic/claude-opus-5-5"
 DEFAULT_BATCH_SIZE = 20
+
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "high"
+EFFORT_ENV = "CPR_LLM_EFFORT"
+_NOTE_MAX = 300
+_KEY_LIKE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,})")
 
 SYSTEM_PROMPT = """You are helping a human researcher code an interview transcript slowly, \
 against the researcher's own codebook. You propose annotations; the researcher reviews your \
@@ -58,16 +64,86 @@ def resolve_model(model: Optional[str] = None) -> str:
     return model or os.environ.get("CPR_LLM_MODEL") or DEFAULT_MODEL
 
 
+def resolve_effort(effort: Optional[str] = None) -> str:
+    """--effort flag, then CPR_LLM_EFFORT, then the default (high)."""
+    if effort:
+        if effort not in EFFORTS:
+            raise ValueError(f"Reasoning effort must be one of {', '.join(EFFORTS)}, got {effort!r}.")
+        return effort
+    env = os.environ.get(EFFORT_ENV)
+    if env:
+        if env not in EFFORTS:
+            raise ValueError(f"{EFFORT_ENV}={env!r} is not a reasoning effort; use one of {', '.join(EFFORTS)}.")
+        return env
+    return DEFAULT_EFFORT
+
+
+def _reasoning_kwargs(model: str, effort: Optional[str]) -> dict[str, Any]:
+    """Send the effort only to models that reason; litellm maps it to each provider's setting."""
+    if not effort:
+        return {}
+    try:
+        import litellm
+
+        with _silenced():  # litellm prints a provider banner for ids it does not know
+            supported = bool(litellm.supports_reasoning(model=model))
+    except Exception:
+        supported = False
+    return {"reasoning_effort": effort} if supported else {}
+
+
+def _clean(message: Any) -> str:
+    """One line, key-like strings redacted, at most _NOTE_MAX characters."""
+    text = _KEY_LIKE.sub("[redacted]", " ".join(str(message).split()))
+    return text if len(text) <= _NOTE_MAX else text[: _NOTE_MAX - 3] + "..."
+
+
+def describe_failure(exc: BaseException, model: str) -> str:
+    """The note a user sees when a model call fails. Names the error; never swallows it."""
+    if isinstance(exc, ModelRefused):
+        return f"model returned no content ({model}): {_clean(exc)}"
+    if isinstance(exc, ModelReplyError):
+        return f"model reply unusable ({model}): {_clean(exc)}"
+    return f"model call failed ({model}): {type(exc).__name__}: {_clean(exc)}"
+
+
+def _empty_usage() -> dict[str, int]:
+    return {"calls": 0, "input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0}
+
+
+def _get(obj: Any, key: str) -> Any:
+    if obj is None:
+        return None
+    if isinstance(obj, dict):
+        return obj.get(key)
+    return getattr(obj, key, None)
+
+
+def _add_usage(total: dict[str, int], resp: Any) -> None:
+    u = _get(resp, "usage")
+    total["calls"] += 1
+    total["input_tokens"] += int(_get(u, "prompt_tokens") or 0)
+    total["output_tokens"] += int(_get(u, "completion_tokens") or 0)
+    total["reasoning_tokens"] += int(_get(_get(u, "completion_tokens_details"), "reasoning_tokens") or 0)
+
+
 @dataclass
 class ModelResult:
     model: str
     annotations: list[Annotation] = field(default_factory=list)
     no_code: list[dict[str, str]] = field(default_factory=list)
     batches: int = 0
+    effort: Optional[str] = None
+    usage: dict[str, int] = field(default_factory=_empty_usage)
+    failures: list[str] = field(default_factory=list)
 
 
 class ModelReplyError(ValueError):
     """The model replied, but not with the JSON shape asked for."""
+
+
+class ModelRefused(RuntimeError):
+    """The provider returned no content (a refusal or an empty reply)."""
 
 
 @contextlib.contextmanager
@@ -78,15 +154,24 @@ def _silenced():
         yield
 
 
-def _call_model(system: str, user: str, model: str) -> str:
+def _call_model(system: str, user: str, model: str, effort: Optional[str] = None,
+                usage: Optional[dict[str, int]] = None) -> str:
+    """One completion. No temperature or other sampling setting is ever sent."""
     import litellm  # lazy: --no-llm paths never import it
 
     with _silenced():
         resp = litellm.completion(
             model=model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
+            **_reasoning_kwargs(model, effort),
         )
-    return resp["choices"][0]["message"]["content"]
+    if usage is not None:
+        _add_usage(usage, resp)
+    msg = resp["choices"][0]["message"]
+    content = _get(msg, "content")
+    if not content:
+        raise ModelRefused(str(_get(msg, "refusal") or "empty reply"))
+    return content
 
 
 def parse_reply(text: str) -> dict[str, Any]:
@@ -126,28 +211,41 @@ def build_prompt(doc: dict[str, Any], batch: list[dict[str, Any]]) -> str:
     }, indent=1, ensure_ascii=False)
 
 
-def annotate(doc: dict[str, Any], model: Optional[str] = None, batch_size: int = DEFAULT_BATCH_SIZE) -> ModelResult:
-    """Ask one model for slow annotations, batch by batch. Raises on any failure.
+def annotate(doc: dict[str, Any], model: Optional[str] = None, batch_size: int = DEFAULT_BATCH_SIZE,
+             effort: Optional[str] = None) -> ModelResult:
+    """Ask one model for slow annotations, batch by batch.
 
-    The caller (see `build_report`) catches and degrades to the --no-llm report.
+    A batch that fails is recorded in `failures` and the other batches stand. If every batch
+    fails, the first error is raised and the caller (see `build_report`) degrades to the
+    --no-llm report with a note naming that error.
     """
     model = resolve_model(model)
+    effort = resolve_effort(effort)
+    sent = _reasoning_kwargs(model, effort).get("reasoning_effort")
     study = parse_study(doc)
     segments = [{"id": s.id, "speaker": s.speaker, "role": s.role, "text": s.text} for s in study.transcript]
     size = max(1, int(batch_size))
-    result = ModelResult(model=model)
+    result = ModelResult(model=model, effort=sent)
     raw: list[dict[str, Any]] = []
-    for i in range(0, len(segments), size):
-        batch = segments[i:i + size]
-        if not any(s["role"] == "participant" for s in batch):
+    batches = [segments[i:i + size] for i in range(0, len(segments), size)]
+    batches = [b for b in batches if any(s["role"] == "participant" for s in b)]
+    first_error: Optional[BaseException] = None
+    for idx, batch in enumerate(batches, start=1):
+        try:
+            reply = parse_reply(_call_model(SYSTEM_PROMPT, build_prompt(doc, batch), model, sent, result.usage))
+        except Exception as exc:  # recorded and named, never swallowed
+            first_error = first_error or exc
+            span = f"{batch[0]['id']}-{batch[-1]['id']}" if len(batch) > 1 else batch[0]["id"]
+            result.failures.append(f"batch {idx} of {len(batches)} ({span}): {describe_failure(exc, model)}")
             continue
-        reply = parse_reply(_call_model(SYSTEM_PROMPT, build_prompt(doc, batch), model))
         raw += [a for a in reply.get("annotations", []) if isinstance(a, dict)]
         result.no_code += [
             {"segment_id": str(n.get("segment_id", "")), "reason": str(n.get("reason", ""))}
             for n in reply.get("no_code", []) or [] if isinstance(n, dict)
         ]
         result.batches += 1
+    if first_error is not None and result.batches == 0:
+        raise first_error
     # Keep only the fields the engine verifies; any confidence or score is discarded here.
     result.annotations = parse_annotations(raw, "m", source="model")
     return result

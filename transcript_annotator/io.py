@@ -64,6 +64,7 @@ def to_export(report: Report) -> dict[str, Any]:
         "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "paradigm": AI_PARADIGM,
         "model": (report.enrichment or {}).get("model"),
+        "effort": report.effort,
         # No _cpr_synthetic block: annotations are analytic labels about the researcher's data,
         # not synthetic data about people.
         "report": report.to_dict(),
@@ -112,6 +113,8 @@ def report_from_export(data: dict[str, Any]) -> Report:
         synthetic_share=r.get("synthetic_share", 0.0),
         enrichment=r.get("enrichment"),
         model_note=r.get("model_note"),
+        effort=r.get("effort"),
+        usage=r.get("usage"),
     )
 
 
@@ -133,6 +136,16 @@ def _wrap(label: str, text: str, indent: str = "      ") -> list[str]:
 def _findings(fs: list[Finding], indent: str = "  ") -> list[str]:
     return [f"{indent}[{f.severity.upper():6}] {f.rule_id}{' @ ' + f.location if f.location else ''}: {f.message}"
             for f in fs]
+
+
+def model_line(report: Report) -> str:
+    """Effort sent and tokens used, for the text report and the UI."""
+    effort = f"effort {report.effort}" if report.effort else "no reasoning effort sent"
+    u = report.usage or {}
+    if not u:
+        return effort
+    return (f"{effort}; {u.get('calls', 0)} call(s), {u.get('input_tokens', 0)} input, "
+            f"{u.get('output_tokens', 0)} output, {u.get('reasoning_tokens', 0)} reasoning tokens")
 
 
 def render_annotation(v: VerifiedAnnotation, code_names: dict[str, str]) -> list[str]:
@@ -187,6 +200,7 @@ def render_text(report: Report) -> str:
         out += ["", f"Slow annotations by {report.enrichment.get('model') if report.enrichment else 'model'} "
                     f"(AI output, additive; the engine verified each one: {anchored} anchored, "
                     f"{len(model) - anchored} unanchored)"]
+        out.append(f"  {model_line(report)}")
         for v in model:
             out += render_annotation(v, report.code_names)
         for n in (report.enrichment or {}).get("no_code", []):

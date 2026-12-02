@@ -17,13 +17,18 @@ if str(_ROOT) not in sys.path:
 
 from transcript_annotator import __version__  # noqa: E402
 from transcript_annotator.engine import (  # noqa: E402
-    MODEL_UNAVAILABLE,
     build_report,
     check_reviews,
     parse_study,
 )
-from transcript_annotator.io import to_export  # noqa: E402
-from transcript_annotator.llm import DEFAULT_MODEL, resolve_model  # noqa: E402  (litellm loads lazily)
+from transcript_annotator.io import model_line, to_export  # noqa: E402
+from transcript_annotator.llm import (  # noqa: E402  (litellm loads lazily)
+    DEFAULT_EFFORT,
+    DEFAULT_MODEL,
+    EFFORTS,
+    resolve_effort,
+    resolve_model,
+)
 from transcript_annotator.models import (  # noqa: E402
     AI_PARADIGM,
     AI_PARADIGM_RATIONALE,
@@ -92,6 +97,12 @@ with st.sidebar:
     custom = st.text_input("litellm model id", value="" if MODEL_PRESETS[preset] else env_model,
                            placeholder="provider/model", disabled=not use_ai or MODEL_PRESETS[preset] is not None)
     model = MODEL_PRESETS[preset] or custom.strip() or None
+    try:
+        env_effort = resolve_effort(None)
+    except ValueError:
+        env_effort = DEFAULT_EFFORT
+    effort = st.selectbox("Reasoning effort", EFFORTS, index=EFFORTS.index(env_effort), disabled=not use_ai,
+                          help="Sent only to models that reason. Precedence: picker, then CPR_LLM_EFFORT, then high.")
     batch_size = st.number_input("Segments per call", 1, 200, 20, disabled=not use_ai)
     st.caption(f"Using `{resolve_model(model)}`. Precedence: picker, then CPR_LLM_MODEL, then {DEFAULT_MODEL}.")
     st.caption("The model proposes codes with their reasons. You review the rationale and decide.")
@@ -113,9 +124,10 @@ with controls:
 
 
 @st.cache_data(show_spinner=False)
-def annotated(raw_json: str, t: Thresholds, model_id, size: int, ai: bool):
+def annotated(raw_json: str, t: Thresholds, model_id, size: int, ai: bool, effort: str):
     """Cached so a rerun with unchanged inputs does not call the model again."""
-    return build_report(json.loads(raw_json), no_llm=not ai, model=model_id, batch_size=size, thresholds=t)
+    return build_report(json.loads(raw_json), no_llm=not ai, model=model_id, batch_size=size, thresholds=t,
+                        effort=effort)
 
 
 def chip(label: str, color: str) -> str:
@@ -162,17 +174,17 @@ with main:
         st.stop()
 
     with st.spinner(f"Annotating slowly with {resolve_model(model)}..." if use_ai else "Checking..."):
-        report = annotated(raw, thresholds, model, int(batch_size), use_ai)
+        report = annotated(raw, thresholds, model, int(batch_size), use_ai, effort)
 
     st.markdown("<h3 class='accent'>Annotations, with their rationale</h3>", unsafe_allow_html=True)
-    if report.model_note and report.model_note.startswith(MODEL_UNAVAILABLE):
-        st.warning(f"{report.model_note[0].upper()}{report.model_note[1:]} Check the model id and its provider key. "
-                   "The checks and your own annotations below are unchanged.")
+    if report.model_note:
+        st.warning(f"{report.model_note[0].upper()}{report.model_note[1:]} Check the model id, the effort and the "
+                   "provider key. The checks and your own annotations below are unchanged.")
     model_id = (report.enrichment or {}).get("model")
     st.caption(f"{esc(report.question) or 'No question given'} · {len(study.transcript)} segments, "
                f"{len(study.codebook)} codes · synthetic {report.synthetic_share:.0%}"
                + (f" · model annotations by {model_id} (AI output, additive, verified by the engine)"
-                  if model_id else ""))
+                  f" · {model_line(report)}" if model_id else ""))
 
     by_segment: dict[str, list] = {}
     for v in report.annotations:
