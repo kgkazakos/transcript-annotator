@@ -148,7 +148,7 @@ def fake_litellm(monkeypatch):
 
 def test_effort_precedence(monkeypatch):
     monkeypatch.delenv("CPR_LLM_EFFORT", raising=False)
-    assert llm.resolve_effort() == llm.DEFAULT_EFFORT == "high"
+    assert llm.resolve_effort() == llm.DEFAULT_EFFORT == "medium"
     monkeypatch.setenv("CPR_LLM_EFFORT", "low")
     assert llm.resolve_effort() == "low"
     assert llm.resolve_effort("max") == "max"
@@ -187,11 +187,11 @@ def test_usage_and_effort_reach_the_export(fake_litellm):
     r = build_report(study(), model="x/y", batch_size=2)  # two batches with participants
     assert r.usage == {"calls": 2, "input_tokens": 200, "output_tokens": 100, "reasoning_tokens": 60}
     data = to_export(r)
-    assert data["effort"] == "high"
-    assert data["report"]["effort"] == "high"
+    assert data["effort"] == "medium"
+    assert data["report"]["effort"] == "medium"
     assert data["report"]["usage"]["reasoning_tokens"] == 60
     back = report_from_export(json.loads(json.dumps(data)))
-    assert back.effort == "high" and back.usage == r.usage
+    assert back.effort == "medium" and back.usage == r.usage
 
 
 def test_missing_reasoning_details_count_as_zero(fake_litellm):
@@ -201,11 +201,11 @@ def test_missing_reasoning_details_count_as_zero(fake_litellm):
 
 def test_provider_error_is_named_and_keys_are_redacted(fake_litellm):
     secret = "sk-ant-api03-" + "A" * 40
-    fake_litellm(raises=RuntimeError(f"401 invalid x-api-key {secret}\nretry later " + "x" * 400))
+    fake_litellm(raises=RuntimeError(f"401 invalid x-api-key {secret}\nretry later " + "x" * 1400))
     r = build_report(study(annotations=[GOOD]), model="anthropic/claude-opus-5-5")
     assert r.model_note.startswith("model call failed (anthropic/claude-opus-5-5): RuntimeError: 401 invalid x-api-key [redacted] retry later")
     assert secret not in r.model_note and "\n" not in r.model_note
-    assert len(r.model_note) < 400
+    assert len(r.model_note) < 1100
     assert without_note(r) == build_report(study(annotations=[GOOD]), no_llm=True).to_dict()
 
 

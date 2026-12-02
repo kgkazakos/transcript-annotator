@@ -24,9 +24,9 @@ DEFAULT_MODEL = "anthropic/claude-opus-5-5"
 DEFAULT_BATCH_SIZE = 20
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-DEFAULT_EFFORT = "high"
+DEFAULT_EFFORT = "medium"
 EFFORT_ENV = "CPR_LLM_EFFORT"
-_NOTE_MAX = 300
+_NOTE_MAX = 1000
 _KEY_LIKE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,})")
 
 SYSTEM_PROMPT = """You are helping a human researcher code an interview transcript slowly, \
@@ -65,7 +65,7 @@ def resolve_model(model: Optional[str] = None) -> str:
 
 
 def resolve_effort(effort: Optional[str] = None) -> str:
-    """--effort flag, then CPR_LLM_EFFORT, then the default (high)."""
+    """--effort flag, then CPR_LLM_EFFORT, then the default (medium)."""
     if effort:
         if effort not in EFFORTS:
             raise ValueError(f"Reasoning effort must be one of {', '.join(EFFORTS)}, got {effort!r}.")

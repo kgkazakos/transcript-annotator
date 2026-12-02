@@ -64,7 +64,7 @@ export GEMINI_API_KEY=...      # tan run study.json --model gemini/gemini-4-carb
 ollama pull llama3.1           # tan run study.json --model ollama/llama3.1   (local, no key)
 ```
 
-Reasoning effort is picked the same way: the `--effort` flag (or the Streamlit picker), then `CPR_LLM_EFFORT`, then the default `high`. The levels are `low`, `medium`, `high`, `xhigh` and `max`; litellm turns the level into each provider's own setting. The effort is sent only to models that reason, so a local model gets none, and a provider that does not accept a level says so in the note. The export records the effort sent and the input, output and reasoning tokens used. No temperature or other sampling setting is ever sent.
+Reasoning effort is picked the same way: the `--effort` flag (or the Streamlit picker), then `CPR_LLM_EFFORT`, then the default `medium`. The levels are `low`, `medium`, `high`, `xhigh` and `max`; litellm turns the level into each provider's own setting. The effort is sent only to models that reason, so a local model gets none, and a provider that does not accept a level says so in the note. The export records the effort sent and the input, output and reasoning tokens used. No temperature or other sampling setting is ever sent.
 
 A local model keeps the transcript on your machine, which matters for interview data.
 
@@ -75,7 +75,7 @@ tan run examples/onboarding-interview.json                     # model annotates
 tan run examples/researcher-coded.json                         # your codes and the model's, side by side
 tan run examples/researcher-coded.json --no-llm                # verifier, coverage and prompts only
 tan run examples/onboarding-interview.json --batch-size 10     # segments per model call
-tan run examples/onboarding-interview.json --effort medium     # reasoning effort (default high)
+tan run examples/onboarding-interview.json --effort high     # more reasoning (default medium)
 tan check examples/thin-transcript.json                        # transcript and codebook checks only
 tan export examples/researcher-coded.json -o run.json          # versioned JSON (cpr.tan.export/1)
 tan review run.json reviews.json -o reviewed.json              # check your review decisions on a run

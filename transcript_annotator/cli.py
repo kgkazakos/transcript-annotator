@@ -77,7 +77,7 @@ def _run_options(f):
     f = click.option("--annotations", type=_FILE, default=None,
                      help="Researcher annotations to verify alongside the model's.")(f)
     f = click.option("--effort", type=click.Choice(EFFORTS), default=None,
-                     help="Reasoning effort, sent only to reasoning models (or set CPR_LLM_EFFORT; default high).")(f)
+                     help="Reasoning effort, sent only to reasoning models (or set CPR_LLM_EFFORT; default medium).")(f)
     f = click.option("--model", default=None, help="litellm model id (or set CPR_LLM_MODEL).")(f)
     f = click.option("--no-llm", is_flag=True, help="Deterministic core only; never calls a model.")(f)
     return f
