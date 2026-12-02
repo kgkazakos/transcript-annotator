@@ -9,9 +9,9 @@ CPR Phase II, Frame A (Test-Time Deliberation), tool 4. It reads an interview tr
 transcript-annotator reads a research question, a codebook (codes with definitions and include and exclude criteria), a transcript (segments with speaker and role) and any annotations you have already made, and produces:
 
 1. Slow annotations from a reasoning model. For each participant segment the model applies the codes that fit, and for each one quotes the span verbatim, cites the include criteria it meets, works through the code's exclude criteria, gives its rationale, the strongest counter-reading and the alternative codes it rejected. Segments it leaves uncoded come with a reason. These lead the output.
-2. A verifier that checks every annotation, yours and the model's, with the same rules: does the span appear in the segment, does the code exist, are the cited criteria that code's own, were its exclusions considered, is the rationale more than a label, is there a counter-reading, is it coding an interviewer turn.
+2. A verifier that checks every annotation, yours and the model's, with the same rules: does the span appear in the segment, does the code exist, are the cited criteria that code's own, were its exclusions considered, is the rationale more than a label, is there a counter-reading, is it coding an interviewer turn, is one code applied twice to the same segment.
 3. Readiness checks on the transcript (missing and duplicate ids, empty or unattributed segments, an interviewer who does most of the talking, segments too long to code finely, synthetic share) and on the codebook (missing definitions, no include or no exclude criteria, duplicate ids, definitions that overlap).
-4. Coverage per source: how often each code is applied, which participant segments no one has coded, codes never used, codes that rest on one participant.
+4. Coverage per source: how many segments each code is applied to, which participant segments no one has coded, codes never used, codes that rest on one participant.
 5. An agreement table when both you and the model have coded: per segment, the codes you both applied, the model only, and you only. Descriptive. Neither side is treated as correct.
 6. A review check. You record accept, revise or reject with a note for each annotation; the tool flags annotations you accepted while they still carry a high finding and no note, decisions with no reason, and annotations you have not reviewed.
 
@@ -51,7 +51,7 @@ python -m pip install --upgrade pip setuptools wheel
 pip install -e ".[dev,ui]" --no-build-isolation
 ```
 
-The model layer uses `litellm`, a core dependency, so any provider works. If the model is unavailable, a call fails or a reply cannot be parsed, the tool shows a "model unavailable" note and the report is exactly the `--no-llm` report.
+The model layer uses `litellm`, a core dependency, so any provider works. If a call fails, the model refuses or a reply cannot be parsed, the tool shows a note that names the error (for example `model call failed (anthropic/claude-opus-5-5): AuthenticationError: ...`), prints it to stderr, and the report is exactly the `--no-llm` report. If only some batches fail, the others stand and the note names the failed batches and their segments. Key-like strings are removed from the note.
 
 ### Choosing a model
 
@@ -59,10 +59,12 @@ The model is picked in this order: the `--model` flag (or the Streamlit model pi
 
 ```bash
 export ANTHROPIC_API_KEY=...   # tan run study.json --model anthropic/claude-opus-5-5
-export OPENAI_API_KEY=...      # tan run study.json --model openai/gpt-5.5
-export GEMINI_API_KEY=...      # tan run study.json --model gemini/gemini-3.5-flash
+export OPENAI_API_KEY=...      # tan run study.json --model openai/gpt-6.2-astra
+export GEMINI_API_KEY=...      # tan run study.json --model gemini/gemini-4-carbon
 ollama pull llama3.1           # tan run study.json --model ollama/llama3.1   (local, no key)
 ```
+
+Reasoning effort is picked the same way: the `--effort` flag (or the Streamlit picker), then `CPR_LLM_EFFORT`, then the default `high`. The levels are `low`, `medium`, `high`, `xhigh` and `max`; litellm turns the level into each provider's own setting. The effort is sent only to models that reason, so a local model gets none, and a provider that does not accept a level says so in the note. The export records the effort sent and the input, output and reasoning tokens used. No temperature or other sampling setting is ever sent.
 
 A local model keeps the transcript on your machine, which matters for interview data.
 
@@ -73,6 +75,7 @@ tan run examples/onboarding-interview.json                     # model annotates
 tan run examples/researcher-coded.json                         # your codes and the model's, side by side
 tan run examples/researcher-coded.json --no-llm                # verifier, coverage and prompts only
 tan run examples/onboarding-interview.json --batch-size 10     # segments per model call
+tan run examples/onboarding-interview.json --effort medium     # reasoning effort (default high)
 tan check examples/thin-transcript.json                        # transcript and codebook checks only
 tan export examples/researcher-coded.json -o run.json          # versioned JSON (cpr.tan.export/1)
 tan review run.json reviews.json -o reviewed.json              # check your review decisions on a run
@@ -80,7 +83,7 @@ tan agreement run.json                                         # researcher vs m
 tan paradigm                                                   # paradigm + rationale
 ```
 
-`run` and `export` call a model and accept `--model`, `--no-llm`, `--batch-size`, `--annotations` (a separate file of your annotations) and `--reviews`. `check`, `review`, `agreement` and `paradigm` never call a model. Review and agreement read a saved run, so model annotation ids stay stable while you review.
+`run` and `export` call a model and accept `--model`, `--effort`, `--no-llm`, `--batch-size`, `--annotations` (a separate file of your annotations) and `--reviews`. `check`, `review`, `agreement` and `paradigm` never call a model. Review and agreement read a saved run, so model annotation ids stay stable while you review.
 
 Thresholds, on `run`, `export` and `check`:
 
@@ -97,7 +100,7 @@ Thresholds, on `run`, `export` and `check`:
 streamlit run transcript_annotator/app.py
 ```
 
-Frame A visual language: deep violet accent `#4f3d8f`, DM Sans and DM Mono, near-black sidebar, warm-beige controls, cream main, card rows with severity chips. The sidebar holds a model picker with Anthropic, OpenAI, Google and local Ollama presets, plus a free-text field for any litellm id; the controls column holds the input and the four thresholds. The transcript renders segment by segment with coded spans highlighted, each followed by its annotation cards (source, anchoring and finding chips, model output labelled as additive with the model id) and an accept, revise or reject control with a note. Your review is checked as you go and downloads as `reviews.json` or a full run export. Readiness, codebook, coverage and agreement sit in tabs below.
+Frame A visual language: deep violet accent `#4f3d8f`, DM Sans and DM Mono, near-black sidebar, warm-beige controls, cream main, card rows with severity chips. The sidebar holds a model picker with Anthropic, OpenAI, Google and local Ollama presets, plus a free-text field for any litellm id, and a reasoning effort picker; the controls column holds the input and the four thresholds. The transcript renders segment by segment with coded spans highlighted, each followed by its annotation cards (source, anchoring and finding chips, model output labelled as additive with the model id) and an accept, revise or reject control with a note. Your review is checked as you go and downloads as `reviews.json` or a full run export. Readiness, codebook, coverage and agreement sit in tabs below.
 
 ## The verifier
 
@@ -135,6 +138,7 @@ The engine is a set of structural checks over ids, spans, criteria and word coun
 | `NO_COUNTER_READING` | verifier | No counter-reading is given | medium |
 | `ALTERNATIVE_UNKNOWN` | verifier | A rejected alternative is not in the codebook | low |
 | `DUPLICATE_APPLICATION` | verifier | The same source applies the same code to the same span twice | low |
+| `CODE_REPEATED_IN_SEGMENT` | verifier | The same source applies the same code to one segment more than once, with different spans. Shown on each of those annotations; nothing is merged | low |
 | `REVIEW_ACCEPTED_WITH_HIGH` | review | Accepted while a high finding is open, with no note | high |
 | `REVIEW_UNKNOWN_ANNOTATION` | review | A review names an annotation not in the run | medium |
 | `REVIEW_NO_NOTE` | review | A revise or reject decision has no note | low |
@@ -142,6 +146,13 @@ The engine is a set of structural checks over ids, spans, criteria and word coun
 | `UNREVIEWED` | review | Annotations in the run have no review decision | low |
 
 Accepting an annotation with an open high finding is allowed. The rule asks only that you say why.
+
+Coverage counts segments, not annotations: a code applied twice to one segment counts once, and a code rests on one participant only when it is applied to two or more of that participant's segments and no one else's.
+
+### Known limits
+
+- `REASONING_THIN` counts words, not content. An equally empty rationale that is longer passes: "The participant says they did not know where to go after the welcome screen closed. That matches NEXT.i1 directly." restates the criterion and passes at 19 words.
+- The word count treats a criterion id such as `NEXT.i2` as two words.
 
 ## Input format
 
@@ -186,11 +197,11 @@ See `examples/` for:
 
 ## Export schema
 
-`cpr.tan.export/1`: `schema`, `exported_at`, `paradigm`, `model` (the id that wrote any model annotations, or null) and `report`. The report holds `question`, `code_names`, `readiness`, `codebook`, `annotations` (each with the annotation, its `source`, its `status` and its `findings`), `coverage` (per source), `agreement`, `review`, `prompts`, `synthetic_share`, `enrichment` (model id, batch count, annotation count and the segments the model left uncoded, with reasons) and `model_note`. There is no confidence, score or ranking field.
+`cpr.tan.export/1`: `schema`, `exported_at`, `paradigm`, `model` (the id that wrote any model annotations, or null) and `report`. The report holds `question`, `code_names`, `readiness`, `codebook`, `annotations` (each with the annotation, its `source`, its `status` and its `findings`), `coverage` (per source), `agreement`, `review`, `prompts`, `synthetic_share`, `enrichment` (model id, batch count, annotation count and the segments the model left uncoded, with reasons), `model_note`, `effort` (the reasoning effort sent, or null when none was sent) and `usage` (calls, input, output and reasoning tokens, summed across batches). The top level also carries `effort`. There is no confidence, score or ranking field.
 
 ## Build
 
-- Model-first: a reasoning model's slow annotations lead, a rule-based verifier checks every annotation with the same rules, and the tool falls back to the `--no-llm` report when the model is unavailable.
+- Model-first: a reasoning model's slow annotations lead, a rule-based verifier checks every annotation with the same rules, and when a model call fails the tool falls back to the `--no-llm` report with a note naming the error.
 - `paradigm` command, and `--no-llm` for the deterministic checks alone.
 - pytest suite, CI on Python 3.10, 3.11, 3.12.
 - Versioned export `cpr.tan.export/1`.
