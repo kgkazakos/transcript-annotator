@@ -343,3 +343,74 @@ def test_invalid_severity_and_source_rejected():
         Finding(rule_id="X", severity="critical", message="m")
     with pytest.raises(ValueError):
         Annotation(id="a", segment_id="s", code_id="c", span="x", source="other")
+
+
+# --------------------------------------------------------------------------- same code, same segment
+
+
+def test_code_repeated_in_segment_flags_each_annotation_without_unanchoring():
+    other = ann(span="I clicked through the wizard")
+    vs = verified(study(annotations=[GOOD, other]))
+    assert [rules(v.findings) for v in vs] == [["CODE_REPEATED_IN_SEGMENT"], ["CODE_REPEATED_IN_SEGMENT"]]
+    assert [v.status for v in vs] == ["anchored", "anchored"]
+    f = vs[0].findings[0]
+    assert f.severity == "low"
+    assert f.message == "C1 applied 2 times to s2 with different spans; review whether these are one application."
+
+
+def test_same_span_twice_is_duplicate_not_repeated():
+    vs = verified(study(annotations=[GOOD, GOOD]))
+    assert all("CODE_REPEATED_IN_SEGMENT" not in rules(v.findings) for v in vs)
+
+
+def test_repeat_is_per_source_and_per_code():
+    model = parse_annotations([ann(span="I clicked through the wizard")], "m", source="model")
+    r = analyze(study(annotations=[GOOD]), model_annotations=model)
+    assert all("CODE_REPEATED_IN_SEGMENT" not in rules(v.findings) for v in r.annotations)
+    a3 = ann(segment_id="s3", code_id="C2", span="wait for IT", criteria_met=["C2.i1"],
+             exclusions_considered=[{"id": "C2.x1", "reason": "r"}])
+    a3b = ann(segment_id="s3", code_id="C1", span="admin rights")
+    assert all("CODE_REPEATED_IN_SEGMENT" not in rules(v.findings) for v in verified(study(annotations=[a3, a3b])))
+
+
+ROUND_ONE = {
+    "question": "What gets in the way during the first hour?",
+    "codebook": [{
+        "id": "NEXT", "name": "Unclear next step",
+        "definition": "The participant describes not knowing which action the product expected of them next.",
+        "include": [{"id": "NEXT.i1", "text": "Says they did not know what to do next or where to go"},
+                    {"id": "NEXT.i2", "text": "Describes searching the interface for the next action"}],
+        "exclude": [{"id": "NEXT.x1", "text": "Knew the next step but could not take it for lack of access"}],
+    }],
+    "transcript": [
+        {"id": "s1", "speaker": "INT", "role": "interviewer", "text": "Walk me through the first hour."},
+        {"id": "s2", "speaker": "P1", "role": "participant",
+         "text": "The welcome screen was nice, but once it closed I was on an empty dashboard and I just did not "
+                 "know where to go. I clicked around the left menu for a while looking for something that said setup."},
+    ],
+}
+
+
+def test_round_one_case_two_spans_one_segment():
+    """The model coded s2 as NEXT twice, once per include criterion."""
+    base = {"segment_id": "s2", "code_id": "NEXT",
+            "exclusions_considered": [{"id": "NEXT.x1", "reason": "No access barrier is mentioned."}],
+            "reasoning": "The participant says plainly that once the welcome screen closed they had no idea "
+                         "where to go, which is the include criterion in their own words.",
+            "counter_reading": "The empty dashboard could be a comment on design rather than on being lost."}
+    m = parse_annotations([
+        dict(base, span="I just did not know where to go", criteria_met=["NEXT.i1"]),
+        dict(base, span="I clicked around the left menu for a while looking for something that said setup.",
+             criteria_met=["NEXT.i2"]),
+    ], "m", source="model")
+    r = analyze(copy.deepcopy(ROUND_ONE), model_annotations=m)
+    assert [rules(v.findings) for v in r.annotations] == [["CODE_REPEATED_IN_SEGMENT"]] * 2
+    assert all(v.status == "anchored" for v in r.annotations)
+    assert r.coverage["model"]["code_counts"] == {"NEXT": 1}  # one segment, counted once
+
+
+def test_coverage_counts_distinct_segments():
+    twice = [GOOD, ann(span="I clicked through the wizard")]
+    cov = analyze(study(annotations=twice)).coverage["researcher"]
+    assert cov["code_counts"] == {"C1": 1, "C2": 0}
+    assert cov["single_participant_codes"] == []  # one segment is not a pattern across a participant's turns

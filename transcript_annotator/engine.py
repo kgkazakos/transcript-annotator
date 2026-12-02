@@ -290,6 +290,7 @@ def verify_annotation(
     codes: dict[str, Code],
     th: Thresholds = Thresholds(),
     duplicate: bool = False,
+    repeated: int = 0,
 ) -> VerifiedAnnotation:
     out: list[Finding] = []
     loc = f"ann:{a.id}"
@@ -336,6 +337,10 @@ def verify_annotation(
         out.append(Finding("NO_COUNTER_READING", "medium", "No counter-reading: why might this not be the code?", loc))
     if duplicate:
         out.append(Finding("DUPLICATE_APPLICATION", "low", f"{a.code_id} is applied more than once to the same span.", loc))
+    if repeated > 1:
+        out.append(Finding("CODE_REPEATED_IN_SEGMENT", "low",
+                           f"{a.code_id} applied {repeated} times to {a.segment_id} with different spans; "
+                           "review whether these are one application.", loc))
     findings = _sorted(out)
     status = "unanchored" if any(f.rule_id in _UNANCHORING_RULES for f in findings) else "anchored"
     return VerifiedAnnotation(annotation=a, status=status, findings=findings)
@@ -346,11 +351,17 @@ def verify_annotations(study: Study, annotations: list[Annotation], th: Threshol
     codes = {c.id: c for c in study.codebook if c.id}
     order = {s.id: i for i, s in enumerate(study.transcript)}
     seen: Counter[tuple[str, str, str, str]] = Counter()
+    # Same source, segment and code: flag every annotation in the group when the spans differ.
+    groups: dict[tuple[str, str, str], list[Annotation]] = defaultdict(list)
+    for a in annotations:
+        groups[(a.source, a.segment_id, a.code_id)].append(a)
     out = []
     for a in annotations:
         key = (a.source, a.segment_id, a.code_id, normalise(a.span))
         seen[key] += 1
-        out.append(verify_annotation(a, segments, codes, th, duplicate=seen[key] > 1))
+        group = groups[(a.source, a.segment_id, a.code_id)]
+        repeated = len(group) if len({normalise(g.span) for g in group}) > 1 else 0
+        out.append(verify_annotation(a, segments, codes, th, duplicate=seen[key] > 1, repeated=repeated))
     out.sort(key=lambda v: (order.get(v.annotation.segment_id, len(order)), v.annotation.source != "researcher",
                             _natural(v.annotation.id)))
     return out
@@ -364,7 +375,11 @@ def _natural(s: str) -> tuple:
 
 
 def coverage(study: Study, annotations: list[Annotation]) -> dict[str, Any]:
-    """Descriptive coverage per source. Counts only; no score."""
+    """Descriptive coverage per source. Counts only; no score.
+
+    `code_counts` is the number of distinct segments each code is applied to, so a code applied
+    twice to one segment counts once.
+    """
     by_id = {s.id: s for s in study.transcript if s.id}
     out: dict[str, Any] = {}
     for source in ("researcher", "model"):
@@ -372,11 +387,13 @@ def coverage(study: Study, annotations: list[Annotation]) -> dict[str, Any]:
         if not anns:
             continue
         counts = {c.id: 0 for c in study.codebook if c.id}
+        code_segments: dict[str, set[str]] = defaultdict(set)
         speakers: dict[str, set[str]] = defaultdict(set)
         coded: set[str] = set()
         for a in anns:
             if a.code_id in counts:
-                counts[a.code_id] += 1
+                code_segments[a.code_id].add(a.segment_id)
+                counts[a.code_id] = len(code_segments[a.code_id])
                 seg = by_id.get(a.segment_id)
                 if seg is not None:
                     speakers[a.code_id].add(seg.speaker or "?")
