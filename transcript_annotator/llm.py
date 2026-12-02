@@ -5,6 +5,9 @@ proposes annotations, each with its span, the criteria it meets, the exclusions 
 its rationale, a counter-reading and the alternatives it rejected. The engine verifies every
 one. Any confidence or score the model returns is discarded. On any failure or unparseable
 reply, the caller falls back to the --no-llm report with a note that names the error.
+
+Every model call has a hard wall-clock limit (default 300 s, --timeout or CPR_LLM_TIMEOUT). The
+limit is per call, so each batch gets its own; a batch that times out fails like any other.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import io
 import json
 import os
 import re
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
@@ -26,6 +30,8 @@ DEFAULT_BATCH_SIZE = 20
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "medium"
 EFFORT_ENV = "CPR_LLM_EFFORT"
+DEFAULT_TIMEOUT = 300.0  # seconds of wall-clock time per model call
+TIMEOUT_ENV = "CPR_LLM_TIMEOUT"
 _NOTE_MAX = 1000
 _KEY_LIKE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,})")
 
@@ -76,6 +82,50 @@ def resolve_effort(effort: Optional[str] = None) -> str:
             raise ValueError(f"{EFFORT_ENV}={env!r} is not a reasoning effort; use one of {', '.join(EFFORTS)}.")
         return env
     return DEFAULT_EFFORT
+
+
+def resolve_timeout(timeout: Optional[float] = None) -> float:
+    """--timeout flag, then CPR_LLM_TIMEOUT, then the default (300 s). Seconds per model call."""
+    raw: Any = timeout if timeout is not None else os.environ.get(TIMEOUT_ENV)
+    if raw is None or raw == "":
+        return DEFAULT_TIMEOUT
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"Timeout must be a number of seconds, got {raw!r} (from {TIMEOUT_ENV} or --timeout).")
+    if value <= 0:
+        raise ValueError(f"Timeout must be more than 0 seconds, got {raw!r} (from {TIMEOUT_ENV} or --timeout).")
+    return value
+
+
+class CallTimeout(TimeoutError):
+    """The model call did not finish within the wall-clock limit."""
+
+
+def _with_deadline(fn, seconds: float):
+    """Run fn() and wait at most `seconds` of wall-clock time for it.
+
+    litellm's own `timeout` bounds each network read, so a connection that stalls while still
+    open can run far past it. This is a real limit: fn runs in a daemon thread and is abandoned
+    when time is up. It works off the main thread too (Streamlit), so no signals.
+    """
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # handed to the caller below
+            box["error"] = exc
+
+    worker = threading.Thread(target=run, name="tan-model-call", daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if worker.is_alive():
+        raise CallTimeout(f"no reply within {seconds:g} s (the time limit; raise it with --timeout "
+                          f"or {TIMEOUT_ENV})")
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
 
 
 def _reasoning_kwargs(model: str, effort: Optional[str]) -> dict[str, Any]:
@@ -155,16 +205,20 @@ def _silenced():
 
 
 def _call_model(system: str, user: str, model: str, effort: Optional[str] = None,
-                usage: Optional[dict[str, int]] = None) -> str:
-    """One completion. No temperature or other sampling setting is ever sent."""
+                usage: Optional[dict[str, int]] = None, timeout: Optional[float] = None) -> str:
+    """One completion, cut at the wall-clock limit (CallTimeout). No temperature or other
+    sampling setting is ever sent."""
     import litellm  # lazy: --no-llm paths never import it
 
+    seconds = resolve_timeout(timeout)
+    extra = _reasoning_kwargs(model, effort)
     with _silenced():
-        resp = litellm.completion(
+        resp = _with_deadline(lambda: litellm.completion(
             model=model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-            **_reasoning_kwargs(model, effort),
-        )
+            timeout=seconds,
+            **extra,
+        ), seconds)
     if usage is not None:
         _add_usage(usage, resp)
     msg = resp["choices"][0]["message"]
@@ -212,7 +266,7 @@ def build_prompt(doc: dict[str, Any], batch: list[dict[str, Any]]) -> str:
 
 
 def annotate(doc: dict[str, Any], model: Optional[str] = None, batch_size: int = DEFAULT_BATCH_SIZE,
-             effort: Optional[str] = None) -> ModelResult:
+             effort: Optional[str] = None, timeout: Optional[float] = None) -> ModelResult:
     """Ask one model for slow annotations, batch by batch.
 
     A batch that fails is recorded in `failures` and the other batches stand. If every batch
@@ -221,6 +275,7 @@ def annotate(doc: dict[str, Any], model: Optional[str] = None, batch_size: int =
     """
     model = resolve_model(model)
     effort = resolve_effort(effort)
+    timeout = resolve_timeout(timeout)  # per call: each batch gets the full limit
     sent = _reasoning_kwargs(model, effort).get("reasoning_effort")
     study = parse_study(doc)
     segments = [{"id": s.id, "speaker": s.speaker, "role": s.role, "text": s.text} for s in study.transcript]
@@ -232,7 +287,8 @@ def annotate(doc: dict[str, Any], model: Optional[str] = None, batch_size: int =
     first_error: Optional[BaseException] = None
     for idx, batch in enumerate(batches, start=1):
         try:
-            reply = parse_reply(_call_model(SYSTEM_PROMPT, build_prompt(doc, batch), model, sent, result.usage))
+            reply = parse_reply(_call_model(SYSTEM_PROMPT, build_prompt(doc, batch), model, sent, result.usage,
+                                            timeout))
         except Exception as exc:  # recorded and named, never swallowed
             first_error = first_error or exc
             span = f"{batch[0]['id']}-{batch[-1]['id']}" if len(batch) > 1 else batch[0]["id"]

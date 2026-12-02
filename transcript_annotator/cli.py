@@ -76,6 +76,8 @@ def _run_options(f):
     f = click.option("--reviews", type=_FILE, default=None, help="Researcher review decisions to check.")(f)
     f = click.option("--annotations", type=_FILE, default=None,
                      help="Researcher annotations to verify alongside the model's.")(f)
+    f = click.option("--timeout", type=click.FloatRange(min=0, min_open=True), default=None,
+                     help="Seconds of wall-clock time per model call (or set CPR_LLM_TIMEOUT; default 300).")(f)
     f = click.option("--effort", type=click.Choice(EFFORTS), default=None,
                      help="Reasoning effort, sent only to reasoning models (or set CPR_LLM_EFFORT; default medium).")(f)
     f = click.option("--model", default=None, help="litellm model id (or set CPR_LLM_MODEL).")(f)
@@ -83,7 +85,7 @@ def _run_options(f):
     return f
 
 
-def _report(path, no_llm, model, effort, annotations, reviews, batch_size, **kw):
+def _report(path, no_llm, model, effort, timeout, annotations, reviews, batch_size, **kw):
     try:
         report = build_report(
             _study(path, annotations),
@@ -93,8 +95,9 @@ def _report(path, no_llm, model, effort, annotations, reviews, batch_size, **kw)
             reviews=load_reviews(reviews) if reviews else None,
             thresholds=_thresholds(kw),
             effort=effort,
+            timeout=timeout,
         )
-    except ValueError as exc:  # for example an invalid CPR_LLM_EFFORT
+    except ValueError as exc:  # for example an invalid CPR_LLM_EFFORT or CPR_LLM_TIMEOUT
         raise click.UsageError(str(exc)) from exc
     if report.model_note:
         click.echo(f"Note: {report.model_note}", err=True)
@@ -111,9 +114,9 @@ def main() -> None:
 @click.argument("path", type=_FILE)
 @_run_options
 @click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="text")
-def run(path, no_llm, model, effort, annotations, reviews, batch_size, fmt, **kw) -> None:
+def run(path, no_llm, model, effort, timeout, annotations, reviews, batch_size, fmt, **kw) -> None:
     """Annotate a study and verify every annotation."""
-    report = _report(path, no_llm, model, effort, annotations, reviews, batch_size, **kw)
+    report = _report(path, no_llm, model, effort, timeout, annotations, reviews, batch_size, **kw)
     if fmt == "json":
         _emit(to_export(report), None)
     else:
@@ -124,9 +127,9 @@ def run(path, no_llm, model, effort, annotations, reviews, batch_size, fmt, **kw
 @click.argument("path", type=_FILE)
 @_run_options
 @click.option("-o", "--output", type=click.Path(dir_okay=False), default=None)
-def export(path, no_llm, model, effort, annotations, reviews, batch_size, output, **kw) -> None:
+def export(path, no_llm, model, effort, timeout, annotations, reviews, batch_size, output, **kw) -> None:
     """Write the versioned JSON export (the run file that `review` and `agreement` read)."""
-    _emit(to_export(_report(path, no_llm, model, effort, annotations, reviews, batch_size, **kw)), output)
+    _emit(to_export(_report(path, no_llm, model, effort, timeout, annotations, reviews, batch_size, **kw)), output)
 
 
 @main.command()

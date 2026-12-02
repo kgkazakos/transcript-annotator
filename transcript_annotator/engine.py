@@ -524,6 +524,7 @@ def build_report(
     reviews: Optional[list[Review]] = None,
     thresholds: Thresholds = Thresholds(),
     effort: Optional[str] = None,
+    timeout: Optional[float] = None,
 ) -> Report:
     """The full run: model annotations (unless --no-llm), verified by the deterministic core.
 
@@ -532,11 +533,14 @@ def build_report(
     """
     if no_llm:
         return analyze(doc, reviews=reviews, thresholds=thresholds)
-    from .llm import DEFAULT_BATCH_SIZE, annotate, describe_failure, resolve_effort, resolve_model
+    from .llm import (DEFAULT_BATCH_SIZE, annotate, describe_failure, resolve_effort, resolve_model,
+                      resolve_timeout)
 
     effort = resolve_effort(effort)  # an invalid setting is the user's to fix: raise, do not degrade
+    timeout = resolve_timeout(timeout)  # the same for an invalid CPR_LLM_TIMEOUT
     try:
-        result = annotate(doc, model=model, batch_size=batch_size or DEFAULT_BATCH_SIZE, effort=effort)
+        result = annotate(doc, model=model, batch_size=batch_size or DEFAULT_BATCH_SIZE, effort=effort,
+                          timeout=timeout)
     except Exception as exc:  # the deterministic report stands; the error is named, not swallowed
         report = analyze(doc, reviews=reviews, thresholds=thresholds)
         report.model_note = describe_failure(exc, resolve_model(model)).rstrip(".") + ". Showing the --no-llm report."

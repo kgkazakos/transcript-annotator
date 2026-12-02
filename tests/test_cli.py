@@ -108,7 +108,7 @@ def test_cli_prints_model_note_to_stderr(files, monkeypatch):
 def test_cli_effort_flag_reaches_the_call(files, monkeypatch):
     seen = []
     monkeypatch.setattr(llm, "_reasoning_kwargs", lambda model, effort: {"reasoning_effort": effort})
-    monkeypatch.setattr(llm, "_call_model", lambda s, u, m, effort=None, usage=None: seen.append(effort)
+    monkeypatch.setattr(llm, "_call_model", lambda s, u, m, effort=None, usage=None, timeout=None: seen.append(effort)
                         or json.dumps({"annotations": [GOOD], "no_code": []}))
     payload = json.loads(invoke("run", files["study"], "--model", "x/y", "--effort", "low", "--format", "json"))
     assert seen == ["low"] and payload["effort"] == "low"
@@ -118,3 +118,21 @@ def test_cli_rejects_bad_effort_env(files, monkeypatch):
     monkeypatch.setenv("CPR_LLM_EFFORT", "extreme")
     r = CliRunner().invoke(main, ["run", files["study"], "--model", "x/y"])
     assert r.exit_code == 2 and "CPR_LLM_EFFORT" in r.output
+
+
+def test_cli_timeout_flag_cuts_a_stalled_call(files, monkeypatch):
+    from test_llm import slow_litellm
+
+    slow_litellm(monkeypatch, seconds=5.0)
+    r = CliRunner().invoke(main, ["run", files["study"], "--model", "x/y", "--timeout", "0.3", "--format", "json"])
+    assert r.exit_code == 0, r.output
+    assert "CallTimeout: no reply within 0.3 s" in r.stderr
+    assert "CallTimeout: no reply within 0.3 s" in json.loads(r.stdout)["report"]["model_note"]
+
+
+def test_cli_rejects_bad_timeout(files, monkeypatch):
+    r = CliRunner().invoke(main, ["run", files["study"], "--model", "x/y", "--timeout", "0"])
+    assert r.exit_code == 2
+    monkeypatch.setenv("CPR_LLM_TIMEOUT", "soon")
+    r = CliRunner().invoke(main, ["run", files["study"], "--model", "x/y"])
+    assert r.exit_code == 2 and "CPR_LLM_TIMEOUT" in r.output

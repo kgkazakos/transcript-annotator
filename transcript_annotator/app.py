@@ -174,7 +174,11 @@ with main:
         st.stop()
 
     with st.spinner(f"Annotating slowly with {resolve_model(model)}..." if use_ai else "Checking..."):
-        report = annotated(raw, thresholds, model, int(batch_size), use_ai, effort)
+        try:
+            report = annotated(raw, thresholds, model, int(batch_size), use_ai, effort)
+        except ValueError as exc:  # for example an invalid CPR_LLM_TIMEOUT
+            st.error(str(exc))
+            st.stop()
 
     st.markdown("<h3 class='accent'>Annotations, with their rationale</h3>", unsafe_allow_html=True)
     if report.model_note:

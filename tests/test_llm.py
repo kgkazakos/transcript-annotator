@@ -222,7 +222,7 @@ def test_refusal_is_named(fake_litellm):
 def test_failed_batch_is_named_and_others_stand(monkeypatch):
     calls = []
 
-    def fake(system, user, model, effort=None, usage=None):
+    def fake(system, user, model, effort=None, usage=None, timeout=None):
         calls.append(user)
         if len(calls) == 2:
             raise TimeoutError("read timed out")
@@ -234,3 +234,96 @@ def test_failed_batch_is_named_and_others_stand(monkeypatch):
     assert [v.annotation.id for v in r.annotations] == ["m1"]
     assert r.model_note == ("Some batches failed and their segments have no model annotations: "
                             "batch 2 of 2 (s3-s4): model call failed (x/y): TimeoutError: read timed out")
+
+
+# --------------------------------------------------------------------------- hard wall-clock limit per call
+
+
+def slow_litellm(monkeypatch, seconds=5.0, seen=None):
+    """A litellm whose completion stalls for `seconds`. Never touches a network."""
+    import time
+    import types
+
+    def completion(**kw):
+        if seen is not None:
+            seen.append(kw)
+        time.sleep(seconds)
+        return {"choices": [{"message": {"content": reply(GOOD)}}], "usage": {}}
+
+    monkeypatch.setitem(sys.modules, "litellm", types.SimpleNamespace(
+        completion=completion, supports_reasoning=lambda model: True))
+    monkeypatch.delenv("CPR_LLM_EFFORT", raising=False)
+    monkeypatch.delenv("CPR_LLM_TIMEOUT", raising=False)
+
+
+def test_timeout_precedence_and_validation(monkeypatch):
+    monkeypatch.delenv("CPR_LLM_TIMEOUT", raising=False)
+    assert llm.resolve_timeout() == llm.DEFAULT_TIMEOUT == 300
+    monkeypatch.setenv("CPR_LLM_TIMEOUT", "45")
+    assert llm.resolve_timeout() == 45 and llm.resolve_timeout(10) == 10
+    for bad in ("soon", "0", "-3"):
+        monkeypatch.setenv("CPR_LLM_TIMEOUT", bad)
+        with pytest.raises(ValueError, match="CPR_LLM_TIMEOUT"):
+            llm.resolve_timeout()
+        with pytest.raises(ValueError, match="CPR_LLM_TIMEOUT"):
+            build_report(study(), model="x/y")  # validated before any call
+    monkeypatch.delenv("CPR_LLM_TIMEOUT")
+    with pytest.raises(ValueError):
+        llm.resolve_timeout(0)
+
+
+def test_stalled_call_is_cut_at_the_wall_clock_and_the_rule_result_stands(monkeypatch):
+    import time
+
+    seen = []
+    slow_litellm(monkeypatch, seconds=5.0, seen=seen)
+    doc = study(annotations=[GOOD])
+    t0 = time.monotonic()
+    r = build_report(doc, model="x/y", timeout=0.3)
+    assert time.monotonic() - t0 < 2
+    assert r.model_note == ("model call failed (x/y): CallTimeout: no reply within 0.3 s (the time limit; "
+                            "raise it with --timeout or CPR_LLM_TIMEOUT). Showing the --no-llm report.")
+    assert seen[0]["timeout"] == 0.3  # litellm's own read timeout is set too
+    assert without_note(r) == build_report(doc, no_llm=True).to_dict()
+
+
+def test_each_batch_gets_its_own_limit_and_a_timed_out_batch_is_named(monkeypatch):
+    import time
+
+    calls = []
+
+    def completion(**kw):
+        calls.append(kw)
+        if len(calls) == 2:
+            time.sleep(5)
+        return {"choices": [{"message": {"content": reply(GOOD)}}], "usage": {}}
+
+    import types
+    monkeypatch.setitem(sys.modules, "litellm", types.SimpleNamespace(
+        completion=completion, supports_reasoning=lambda model: False))
+    t0 = time.monotonic()
+    r = build_report(study(), model="x/y", batch_size=2, timeout=0.3)
+    assert time.monotonic() - t0 < 2
+    assert [c["timeout"] for c in calls] == [0.3, 0.3]
+    assert r.enrichment["batches"] == 1
+    assert r.model_note == ("Some batches failed and their segments have no model annotations: "
+                            "batch 2 of 2 (s3-s4): model call failed (x/y): CallTimeout: no reply within 0.3 s "
+                            "(the time limit; raise it with --timeout or CPR_LLM_TIMEOUT)")
+
+
+def test_time_limit_works_off_the_main_thread(monkeypatch):
+    # Streamlit runs the script in a worker thread, where signal-based limits cannot work.
+    import threading
+
+    slow_litellm(monkeypatch, seconds=5.0)
+    box = {}
+    t = threading.Thread(target=lambda: box.update(r=build_report(study(), model="x/y", timeout=0.3)))
+    t.start()
+    t.join(3)
+    assert not t.is_alive() and "CallTimeout" in box["r"].model_note
+
+
+def test_errors_inside_the_deadline_thread_reach_the_caller(fake_litellm):
+    fake_litellm(raises=ConnectionError("provider down"))
+    r = build_report(study(), model="x/y", timeout=5)
+    assert r.model_note.startswith("model call failed (x/y): ConnectionError: provider down")
