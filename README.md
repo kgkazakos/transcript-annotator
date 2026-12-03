@@ -74,7 +74,15 @@ A local model keeps the transcript on your machine, which matters for interview 
 
 ### Tested models
 
-On 2026-12-03 this tool was run on its main example with `anthropic/claude-opus-5-5`, `gemini/gemini-4-carbon` and `openai/gpt-6.2-astra`, as part of testing across the Frame A tools. Gemini 4 Carbon stalled for 10 to 17 minutes and returned no result on 5 of its 25 runs across those tools, about one in five. The 5-minute time limit (`--timeout`) now cuts such a call, and the rule-based result stands.
+On 2026-12-03 the ship check ran this tool once per provider with `run examples/onboarding-interview.json` at the default effort (medium):
+
+| Model | Effort | Completed | Reasoning tokens | Output tokens | Cost | Time |
+|---|---|---|---|---|---|---|
+| `anthropic/claude-opus-5-5` | medium | yes | 734 | 2665 | $0.062 | 23 s |
+| `gemini/gemini-4-carbon` | medium | yes | 728 | 2322 | $0.053 | 35 s |
+| `openai/gpt-6.2-astra` | medium | yes | 29 | 1219 | $0.064 | 24 s |
+
+In wider testing the same day, this tool was run on its main example with `anthropic/claude-opus-5-5`, `gemini/gemini-4-carbon` and `openai/gpt-6.2-astra`, as part of testing across the Frame A tools. Gemini 4 Carbon stalled for 10 to 17 minutes and returned no result on 5 of its 25 runs across those tools, about one in five. The 5-minute time limit (`--timeout`) now cuts such a call, and the rule-based result stands.
 
 ## CLI
 
